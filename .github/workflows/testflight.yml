@@ -6,7 +6,7 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -25,7 +25,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/keys"
           printf '%s' "$ASC_PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8"
 
-      - name: Build the archive (signing happens at export)
+      - name: Build and sign the archive
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcodebuild archive \
             -project SnowPlowApp.xcodeproj \
@@ -33,9 +37,12 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/SnowPlowApp.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
 
       - name: Write the export options
@@ -56,7 +63,7 @@ jobs:
             <key>signingStyle</key>
             <string>automatic</string>
             <key>uploadSymbols</key>
-            <true/>
+            <false/>
           </dict>
           </plist>
           PLIST
