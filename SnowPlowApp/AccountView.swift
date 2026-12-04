@@ -16,6 +16,8 @@ struct AccountView: View {
 
     var body: some View {
         Form {
+            verificationSection
+
             if !auth.isSignedIn {
                 signedOutSections
             } else if !auth.inTeam {
@@ -34,6 +36,9 @@ struct AccountView: View {
         .navigationTitle("Team and account")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(auth.isBusy)
+        .task {
+            await auth.checkVerified()
+        }
         .overlay {
             if auth.isBusy {
                 ProgressView()
@@ -77,6 +82,29 @@ struct AccountView: View {
             }
         } message: {
             Text("They will stop receiving your team's data. Their phone keeps the copy it already has.")
+        }
+    }
+
+    // MARK: - Email verification
+
+    @ViewBuilder
+    private var verificationSection: some View {
+        if auth.isSignedIn && !auth.isEmailVerified {
+            Section {
+                Label("Verify your email", systemImage: "envelope.badge")
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                Text(auth.inTeam
+                     ? "Your email isn't verified yet. Your team still works, but verifying lets you recover your account if you forget your password."
+                     : "Open the email we sent to \(auth.email ?? "your address") and tap the link. Then tap the button below. Check your spam folder if you can't find it.")
+                    .font(.subheadline)
+                Button("I've verified") {
+                    Task { await auth.checkVerified() }
+                }
+                Button("Send the email again") {
+                    Task { await auth.resendVerification() }
+                }
+            }
         }
     }
 
@@ -135,7 +163,7 @@ struct AccountView: View {
             Button("Create team") {
                 Task { await auth.createTeam(named: teamName) }
             }
-            .disabled(teamName.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(teamName.trimmingCharacters(in: .whitespaces).isEmpty || !auth.isEmailVerified)
         } header: {
             Text("Start a team (owner)")
         } footer: {
@@ -149,7 +177,7 @@ struct AccountView: View {
             Button("Join team") {
                 confirmJoin = true
             }
-            .disabled(joinCode.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(joinCode.trimmingCharacters(in: .whitespaces).isEmpty || !auth.isEmailVerified)
         } header: {
             Text("Join a team (driver)")
         } footer: {
