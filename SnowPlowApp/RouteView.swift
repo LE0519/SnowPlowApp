@@ -3,6 +3,13 @@ import SwiftData
 import MapKit
 import CoreLocation
 
+private enum StartChoice: Hashable {
+    case shop
+    case myLocation
+    case wherever
+    case property(PersistentIdentifier)
+}
+
 private struct LegKey: Hashable {
     let from: PersistentIdentifier?
     let to: PersistentIdentifier
@@ -39,16 +46,19 @@ struct RouteView: View {
 
     @State private var inchesText = ""
     @State private var trucks = 1
-    @State private var fromMyLocation = true
     @State private var routes: [PlannedRoute] = []
     @State private var learnedCount = 0
     @State private var totalCount = 0
     @State private var planStart = Date()
-    @State private var startCoordinate: CLLocationCoordinate2D?
     @State private var roadLegs: [LegKey: RoadLeg] = [:]
     @State private var failedLegs: Set<LegKey> = []
     @State private var loadingText: String?
     @State private var curveText = ""
+    @State private var startChoices: [StartChoice] = [.myLocation, .myLocation, .myLocation, .myLocation]
+    @State private var delays: [Int] = [0, 0, 0, 0]
+    @AppStorage("shopAddress") private var shopAddress = ""
+    @AppStorage("shopLat") private var shopLat = 0.0
+    @AppStorage("shopLon") private var shopLon = 0.0
 
     private let palette: [Color] = [.blue, .green, .purple, .red]
     private let colorNames = ["Blue", "Green", "Purple", "Red"]
@@ -62,21 +72,24 @@ struct RouteView: View {
     }
 
     private var rebuildKey: String {
-        "\(inchesText)|\(trucks)|\(fromMyLocation)|\(properties.count)|\(defaultMinutes)|\(speedMPH)"
+        "\(inchesText)|\(trucks)|\(startChoices.prefix(trucks))|\(delays.prefix(trucks))|\(shopLat)|\(shopLon)|\(properties.count)|\(defaultMinutes)|\(speedMPH)"
     }
 
     /// Changes whenever the order of any truck's stops changes, so road routes get reloaded.
     private var legSignature: String {
         routes
-            .map { route in route.stops.map { "\($0.stop.id.hashValue)" }.joined(separator: ",") }
-            .joined(separator: "|") + "|\(startCoordinate != nil)"
+            .map { route in
+                let flag = route.start != nil ? "s" : "n"
+                return flag + route.stops.map { "\($0.stop.id.hashValue)" }.joined(separator: ",")
+            }
+            .joined(separator: "|")
     }
 
     /// The planned routes with drive times replaced by real road times wherever Apple has provided them.
     private var timedRoutes: [PlannedRoute] {
         let factor = Double(winterPercent) / 100
         return routes.map { route in
-            var clock = planStart
+            var clock = route.startTime
             var previous: RouteStop?
             var result: [PlannedStop] = []
             for planned in route.stops {
@@ -102,7 +115,7 @@ struct RouteView: View {
                 previous = planned.stop
                 clock = finish
             }
-            return PlannedRoute(id: route.id, stops: result)
+            return PlannedRoute(id: route.id, stops: result, start: route.start, startTime: route.startTime)
         }
     }
 
@@ -128,7 +141,7 @@ struct RouteView: View {
                     if let previous = previous {
                         from = previous.coordinate
                     } else {
-                        from = startCoordinate
+                        from = route.start
                     }
                     if let from = from {
                         list.append(MapSegment(
@@ -153,7 +166,7 @@ struct RouteView: View {
                 TextField("Expected snowfall (inches)", text: $inchesText)
                     .keyboardType(.decimalPad)
                 Stepper("Trucks: \(trucks)", value: $trucks, in: 1...4)
-                Toggle("Start from my location", isOn: $fromMyLocation)
+                truckStartRows
                 Button("Rebuild route") {
                     rebuild()
                 }
@@ -424,6 +437,59 @@ struct RouteView: View {
         ])
     }
 
+    // MARK: - Where each truck starts
+
+    private var startProperties: [Property] {
+        properties
+            .filter { $0.latitude != nil && $0.longitude != nil }
+            .sorted { $0.displayName < $1.displayName }
+    }
+
+    private func coordinate(for choice: StartChoice) -> CLLocationCoordinate2D? {
+        switch choice {
+        case .shop:
+            if shopLat != 0 || shopLon != 0 {
+                return CLLocationCoordinate2D(latitude: shopLat, longitude: shopLon)
+            }
+            return nil
+        case .myLocation:
+            return locationService.currentCoordinate
+        case .wherever:
+            return nil
+        case .property(let id):
+            guard let property = properties.first(where: { $0.persistentModelID == id }),
+                  let lat = property.latitude, let lon = property.longitude else { return nil }
+            return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        }
+    }
+
+    @ViewBuilder
+    private var truckStartRows: some View {
+        ForEach(0..<trucks, id: \.self) { index in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(color(for: index + 1))
+                        .frame(width: 12, height: 12)
+                    Text(truckName(index + 1))
+                        .font(.headline)
+                }
+                Picker("Starts at", selection: $startChoices[index]) {
+                    Text("My location").tag(StartChoice.myLocation)
+                    Text(shopAddress.isEmpty ? "Shop (set in Settings)" : "Shop: \(shopAddress)")
+                        .tag(StartChoice.shop)
+                    Text("Wherever works best").tag(StartChoice.wherever)
+                    ForEach(startProperties) { property in
+                        Text(property.displayName)
+                            .tag(StartChoice.property(property.persistentModelID))
+                    }
+                }
+                Stepper("Leaves in \(delays[index]) min", value: $delays[index], in: 0...240, step: 15)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
     // MARK: - Building the route
 
     private func rebuild() {
@@ -459,23 +525,18 @@ struct RouteView: View {
             ))
         }
 
-        let start = fromMyLocation ? locationService.currentCoordinate : nil
         let now = Date()
-        let groups = RoutePlanner.cluster(stops, into: trucks)
-        var planned: [PlannedRoute] = []
-        for (index, group) in groups.enumerated() {
-            let ordered = RoutePlanner.plan(
-                stops: group,
-                start: start,
-                startTime: now,
-                mph: Double(speedMPH)
-            )
-            planned.append(PlannedRoute(id: index + 1, stops: ordered))
+        var truckStarts: [TruckStart] = []
+        for index in 0..<trucks {
+            truckStarts.append(TruckStart(
+                id: index + 1,
+                start: coordinate(for: startChoices[index]),
+                startTime: now.addingTimeInterval(Double(delays[index]) * 60)
+            ))
         }
 
-        startCoordinate = start
         planStart = now
-        routes = planned
+        routes = RoutePlanner.planFleet(stops: stops, trucks: truckStarts, mph: Double(speedMPH))
         learnedCount = learned
         totalCount = stops.count
     }
@@ -492,7 +553,7 @@ struct RouteView: View {
                 if let previous = previous {
                     source = previous.coordinate
                 } else {
-                    source = startCoordinate
+                    source = route.start
                 }
                 if let from = source, roadLegs[key] == nil, !failedLegs.contains(key) {
                     needed.append((key: key, from: from, to: planned.stop.coordinate))
