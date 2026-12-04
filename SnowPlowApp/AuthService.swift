@@ -47,6 +47,7 @@ final class AuthService {
     var members: [TeamMember] = []
     var message: String?
     var isBusy = false
+    var isEmailVerified = false
 
     var isSignedIn: Bool { userID != nil }
     var inTeam: Bool { companyID != nil }
@@ -76,13 +77,14 @@ final class AuthService {
             let anonymous = user?.isAnonymous ?? false
             let mail = user?.email
             let name = user?.displayName
+            let verified = user?.isEmailVerified ?? false
             Task { @MainActor [weak self] in
-                self?.applyAuthChange(uid: uid, anonymous: anonymous, email: mail, name: name)
+                self?.applyAuthChange(uid: uid, anonymous: anonymous, email: mail, name: name, verified: verified)
             }
         }
     }
 
-    private func applyAuthChange(uid: String?, anonymous: Bool, email: String?, name: String?) {
+    private func applyAuthChange(uid: String?, anonymous: Bool, email: String?, name: String?, verified: Bool) {
         // Older test builds signed in without an account. Those sign-ins cannot join a team.
         if anonymous {
             try? Auth.auth().signOut()
@@ -91,6 +93,7 @@ final class AuthService {
         userID = uid
         self.email = email
         displayName = name ?? ""
+        isEmailVerified = verified
         guard uid != nil else {
             clearTeamState()
             return
@@ -118,6 +121,9 @@ final class AuthService {
             if !name.isEmpty {
                 UserDefaults.standard.set(name, forKey: "driverName")
             }
+            // Send the verification email. If this fails, the person can resend it from the Team screen.
+            try? await result.user.sendEmailVerification()
+            message = "We sent a verification email to \(email). Open it, tap the link, then come back and tap I've verified."
         } catch {
             message = friendly(error)
         }
@@ -168,10 +174,42 @@ final class AuthService {
         try? Auth.auth().signOut()
     }
 
+    // MARK: - Email verification
+
+    func resendVerification() async {
+        guard let user = Auth.auth().currentUser else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await user.sendEmailVerification()
+            message = "Verification email sent. Check your inbox and your spam folder."
+        } catch {
+            message = friendly(error)
+        }
+    }
+
+    /// Asks Firebase whether the email has been verified yet.
+    func checkVerified() async {
+        guard let user = Auth.auth().currentUser else { return }
+        do {
+            try await user.reload()
+        } catch {
+            // Offline or a temporary problem: keep what we know.
+        }
+        isEmailVerified = Auth.auth().currentUser?.isEmailVerified ?? false
+        if isEmailVerified {
+            message = nil
+        }
+    }
+
     // MARK: - Teams
 
     func createTeam(named name: String) async {
         guard let uid = userID else { return }
+        guard isEmailVerified else {
+            message = "Please verify your email first. Open the message we sent (check spam too), tap the link, then tap I've verified."
+            return
+        }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else {
             message = "Give your team a name."
@@ -213,6 +251,10 @@ final class AuthService {
 
     func joinTeam(code rawCode: String) async {
         guard let uid = userID else { return }
+        guard isEmailVerified else {
+            message = "Please verify your email first. Open the message we sent (check spam too), tap the link, then tap I've verified."
+            return
+        }
         let code = rawCode.trimmingCharacters(in: .whitespaces).uppercased()
         guard !code.isEmpty else {
             message = "Type the join code you were sent."
