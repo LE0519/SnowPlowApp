@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("routeWinterPercent") private var routeWinterPercent = 150
     @AppStorage("snowLightInches") private var snowLightInches = 2.0
     @AppStorage("snowExtraPercent") private var snowExtraPercent = 12
+    @AppStorage("shopAddress") private var shopAddress = ""
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,16 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        ShopLocationView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Shop location")
+                            Text(shopAddress.isEmpty ? "Not set" : shopAddress)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Stepper("Guess per property: \(routeDefaultMinutes) min", value: $routeDefaultMinutes, in: 3...60)
                     Stepper("Average driving speed: \(routeSpeedMPH) mph", value: $routeSpeedMPH, in: 10...45)
                     Stepper("Winter slowdown: \(routeWinterPercent)%", value: $routeWinterPercent, in: 100...300, step: 10)
