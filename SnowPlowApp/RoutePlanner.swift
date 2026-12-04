@@ -24,9 +24,17 @@ struct PlannedStop: Identifiable {
     var id: PersistentIdentifier { stop.id }
 }
 
+struct TruckStart {
+    let id: Int
+    let start: CLLocationCoordinate2D?
+    let startTime: Date
+}
+
 struct PlannedRoute: Identifiable {
     let id: Int
     let stops: [PlannedStop]
+    let start: CLLocationCoordinate2D?
+    let startTime: Date
 
     var finish: Date? { stops.last?.finish }
     var lateCount: Int { stops.filter { $0.lateMinutes > 0 }.count }
@@ -227,6 +235,87 @@ enum RoutePlanner {
             clock = finish
         }
         return result
+    }
+
+    /// Plans several trucks together. Whichever truck is free first takes the best next property,
+    /// so the work spreads out on its own. Each truck can start from a different place and time.
+    static func planFleet(stops: [RouteStop], trucks: [TruckStart], mph: Double) -> [PlannedRoute] {
+        guard !trucks.isEmpty else { return [] }
+
+        var remaining = stops
+        var positions: [CLLocationCoordinate2D?] = trucks.map { $0.start }
+        var clocks: [Date] = trucks.map { $0.startTime }
+        var planned: [[PlannedStop]] = Array(repeating: [], count: trucks.count)
+
+        while !remaining.isEmpty {
+            // The truck that is free first takes the next job.
+            var t = 0
+            for i in trucks.indices where clocks[i] < clocks[t] {
+                t = i
+            }
+
+            // A truck with no starting point goes first to the property farthest from the others,
+            // so trucks do not all begin in the same spot.
+            let others = positions.compactMap { $0 }
+            let index: Int
+            if trucks.count > 1, positions[t] == nil, planned[t].isEmpty, !others.isEmpty {
+                index = farthestIndex(remaining: remaining, from: others, mph: mph)
+            } else {
+                index = nextIndex(remaining: remaining, position: positions[t], clock: clocks[t], mph: mph)
+            }
+
+            let stop = remaining.remove(at: index)
+
+            var travel = 0.0
+            if let from = positions[t] {
+                travel = travelMinutes(from: from, to: stop.coordinate, mph: mph)
+            }
+            let arrival = clocks[t].addingTimeInterval(travel * 60)
+            let finish = arrival.addingTimeInterval(stop.serviceMinutes * 60)
+
+            var late = 0.0
+            if let deadline = stop.deadline, finish > deadline {
+                late = finish.timeIntervalSince(deadline) / 60
+            }
+
+            planned[t].append(PlannedStop(
+                number: planned[t].count + 1,
+                stop: stop,
+                arrival: arrival,
+                finish: finish,
+                travelMinutes: travel,
+                lateMinutes: late
+            ))
+            positions[t] = stop.coordinate
+            clocks[t] = finish
+        }
+
+        return trucks.indices.map { i in
+            PlannedRoute(
+                id: trucks[i].id,
+                stops: planned[i],
+                start: trucks[i].start,
+                startTime: trucks[i].startTime
+            )
+        }
+    }
+
+    private static func farthestIndex(remaining: [RouteStop],
+                                      from points: [CLLocationCoordinate2D],
+                                      mph: Double) -> Int {
+        var bestIndex = 0
+        var bestDistance = -1.0
+        for (index, stop) in remaining.enumerated() {
+            var nearest = Double.greatestFiniteMagnitude
+            for point in points {
+                nearest = min(nearest, travelMinutes(from: point, to: stop.coordinate, mph: mph))
+            }
+            if nearest > bestDistance {
+                bestDistance = nearest
+                bestIndex = index
+            }
+        }
+        return bestIndex
     }
 
     /// How many minutes late the stops with deadlines would be if we went straight to them, earliest deadline first.
