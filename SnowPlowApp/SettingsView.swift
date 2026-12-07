@@ -1,8 +1,13 @@
 import SwiftUI
+import SwiftData
 
 struct SettingsView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SyncService.self) private var syncService
+    @Environment(\.modelContext) private var modelContext
+    @Query private var properties: [Property]
+    @AppStorage("defaultRadius") private var defaultRadius = 75
+    @State private var fitMessage: String?
     @AppStorage("driverName") private var driverName = "Driver"
     @AppStorage("dwellMinutes") private var dwellMinutes = 3
     @AppStorage("routeDefaultMinutes") private var routeDefaultMinutes = 10
@@ -42,6 +47,23 @@ struct SettingsView: View {
 
                 Section {
                     Stepper("Time at property: \(dwellMinutes) min", value: $dwellMinutes, in: 1...15)
+                    Stepper("New circle size: \(defaultRadius) m", value: $defaultRadius, in: 30...300, step: 5)
+                    if auth.canEditCustomers {
+                        Button("Shrink overlapping circles") {
+                            let count = RadiusFitter.shrinkAllOverlaps(in: properties)
+                            try? modelContext.save()
+                            if count == 0 {
+                                fitMessage = "No circles overlap."
+                            } else {
+                                fitMessage = "Made \(count) \(count == 1 ? "circle" : "circles") smaller."
+                            }
+                        }
+                        if let fitMessage = fitMessage {
+                            Text(fitMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } header: {
                     Text("Automatic check-off")
                 } footer: {
