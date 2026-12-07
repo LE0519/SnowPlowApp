@@ -58,6 +58,8 @@ struct AddressField: View {
     @State private var justPicked = false
     @State private var isSearching = false
     @State private var message: String?
+    @State private var isLocating = false
+    @State private var fixer = LocationFixer()
 
     private var hasLocation: Bool {
         latitude != nil && longitude != nil
@@ -104,10 +106,31 @@ struct AddressField: View {
                 }
             }
 
+            Button {
+                Task { await useCurrentLocation() }
+            } label: {
+                Label("Use my current location", systemImage: "location.fill")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isLocating)
+
+            if isLocating {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Getting a GPS fix...")
+                        .font(.caption)
+                }
+            }
+
             if hasLocation {
                 Label("Map location saved", systemImage: "checkmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.green)
+                if let message = message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else if !textIsEmpty && !focused {
                 HStack {
                     Button {
@@ -128,6 +151,51 @@ struct AddressField: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    /// Drops the pin at the phone's current spot and fills in the address if it can.
+    private func useCurrentLocation() async {
+        isLocating = true
+        message = nil
+        defer { isLocating = false }
+
+        guard let location = await fixer.currentFix() else {
+            message = "Couldn't get your location. Make sure Location is allowed for SnowPlow in iPhone Settings, then try again outside."
+            return
+        }
+
+        var address = ""
+        if let places = try? await CLGeocoder().reverseGeocodeLocation(location), let place = places.first {
+            let street = [place.subThoroughfare, place.thoroughfare]
+                .compactMap { $0 }
+                .joined(separator: " ")
+            let parts = [street, place.locality ?? "", place.administrativeArea ?? ""]
+                .filter { !$0.isEmpty }
+            address = parts.joined(separator: ", ")
+        }
+        if address.isEmpty {
+            address = String(
+                format: "Pinned location (%.5f, %.5f)",
+                location.coordinate.latitude,
+                location.coordinate.longitude
+            )
+        }
+
+        if address != text {
+            justPicked = true
+        }
+        text = address
+        latitude = location.coordinate.latitude
+        longitude = location.coordinate.longitude
+        focused = false
+        search.clear()
+
+        let accuracy = Int(location.horizontalAccuracy.rounded())
+        if accuracy <= 20 {
+            message = "Saved your current spot (accurate to about \(accuracy) m)."
+        } else {
+            message = "Saved, but GPS is only accurate to about \(accuracy) m here. For a better pin, stand at the driveway in the open and try again."
+        }
     }
 
     private func pick(_ suggestion: MKLocalSearchCompletion) {
