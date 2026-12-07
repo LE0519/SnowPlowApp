@@ -5,6 +5,7 @@ struct CustomerEditView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AuthService.self) private var auth
     @Bindable var customer: Customer
+    @AppStorage("defaultRadius") private var defaultRadius = 75
 
     var body: some View {
         Form {
@@ -34,7 +35,7 @@ struct CustomerEditView: View {
     }
 
     private func addProperty() {
-        let property = Property()
+        let property = Property(radiusMeters: Double(defaultRadius))
         modelContext.insert(property)
         property.customer = customer
     }
@@ -48,6 +49,8 @@ struct CustomerEditView: View {
 
 struct PropertyRow: View {
     @Bindable var property: Property
+    @Query private var allProperties: [Property]
+    @State private var fitNote: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -60,9 +63,15 @@ struct PropertyRow: View {
             Stepper(
                 "Arrival radius: \(Int(property.radiusMeters)) m",
                 value: $property.radiusMeters,
-                in: 50...500,
-                step: 25
+                in: 30...500,
+                step: 5
             )
+
+            if let note = fitNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             PriorityEditor(
                 isPriority: Binding(
@@ -73,5 +82,13 @@ struct PropertyRow: View {
             )
         }
         .padding(.vertical, 4)
+        .onChange(of: property.latitude) { _, newValue in
+            guard newValue != nil else { return }
+            let before = property.radiusMeters
+            RadiusFitter.shrinkOverlaps(around: property, in: allProperties)
+            if property.radiusMeters < before - 0.5 {
+                fitNote = "Circle made smaller so it doesn't overlap a neighbor."
+            }
+        }
     }
 }
