@@ -10,7 +10,9 @@ struct NewCustomerView: View {
     @State private var address = ""
     @State private var latitude: Double?
     @State private var longitude: Double?
-    @State private var radius: Double = 100
+    @State private var radius: Double = 75
+    @AppStorage("defaultRadius") private var defaultRadius = 75
+    @Query private var existingProperties: [Property]
     @State private var isPriority = false
     @State private var deadlineMinutes: Int?
 
@@ -33,14 +35,17 @@ struct NewCustomerView: View {
                     Stepper(
                         "Arrival radius: \(Int(radius)) m",
                         value: $radius,
-                        in: 50...500,
-                        step: 25
+                        in: 30...500,
+                        step: 5
                     )
                     PriorityEditor(isPriority: $isPriority, deadlineMinutes: $deadlineMinutes)
                 }
             }
             .navigationTitle("New Customer")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                radius = Double(defaultRadius)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -76,6 +81,7 @@ struct NewCustomerView: View {
             property.customer = customer
             property.isPriority = isPriority ? true : nil
             property.deadlineMinutes = isPriority ? deadlineMinutes : nil
+            RadiusFitter.shrinkOverlaps(around: property, in: existingProperties + [property])
         }
 
         try? modelContext.save()
