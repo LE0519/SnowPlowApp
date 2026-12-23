@@ -45,6 +45,7 @@ extension Property {
 
 enum JobActions {
     static func markDone(_ property: Property, in storm: Storm, driver: String, context: ModelContext) {
+        Haptics.success()
         // If an automatic visit is still in progress here, finishing it is the same as marking it done.
         if let open = storm.records.first(where: { $0.property === property && !$0.isFinished }) {
             let now = Date()
