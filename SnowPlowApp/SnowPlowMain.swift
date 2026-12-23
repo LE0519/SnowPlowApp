@@ -12,7 +12,7 @@ struct SnowPlowMain: App {
         let container: ModelContainer
         do {
             container = try ModelContainer(
-                for: Customer.self, Property.self, Storm.self, ServiceRecord.self, Shift.self
+                for: Customer.self, Property.self, Storm.self, ServiceRecord.self, Shift.self, DriverQueue.self
             )
         } catch {
             fatalError("Could not open the SnowPlow database: \(error)")
