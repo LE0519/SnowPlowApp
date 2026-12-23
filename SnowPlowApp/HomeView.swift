@@ -6,8 +6,11 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(LocationService.self) private var locationService
     @Environment(AuthService.self) private var auth
+    @Environment(SyncService.self) private var syncService
     @Query(sort: \Storm.startedAt, order: .reverse) private var storms: [Storm]
     @Query private var properties: [Property]
+    @Query private var queues: [DriverQueue]
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
     @AppStorage("driverName") private var driverName = "Driver"
     @AppStorage("dwellMinutes") private var dwellMinutes = 3
     @State private var showEndSheet = false
@@ -27,6 +30,7 @@ struct HomeView: View {
                     if let storm = activeStorm {
                         stormCard(storm)
                         statusCard(storm)
+                        queueCard(storm)
                         priorityCard(storm)
                         toolsSection
                         endStormButton
@@ -36,11 +40,19 @@ struct HomeView: View {
                         lastStormCard
                         toolsSection
                     }
+
+                    syncFootnote
                 }
                 .padding()
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Home")
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = keepAwake
+            }
+            .onChange(of: keepAwake) { _, value in
+                UIApplication.shared.isIdleTimerDisabled = value
+            }
             .sheet(isPresented: $showEndSheet) {
                 SnowInchesSheet(
                     title: "End this storm?",
@@ -102,6 +114,13 @@ struct HomeView: View {
                         PlowTimesView()
                     } label: {
                         toolTile("Plow times", "chart.bar")
+                    }
+                }
+                if auth.isOwner {
+                    NavigationLink {
+                        CrewView()
+                    } label: {
+                        toolTile("Crew", "person.3")
                     }
                 }
             }
@@ -349,6 +368,79 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
     }
 
+    // MARK: - Queue, sync status, and keeping the screen on
+
+    private var keepAwake: Bool {
+        guard keepScreenOn, let storm = activeStorm else { return false }
+        return myOpenShift(storm) != nil
+    }
+
+    @ViewBuilder
+    private var syncFootnote: some View {
+        if auth.inTeam {
+            Text(syncService.statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func queueCard(_ storm: Storm) -> some View {
+        if let uid = auth.userID,
+           let queue = QueueActions.queue(for: uid, in: queues),
+           QueueActions.applies(queue, to: storm) {
+            let items = QueueActions.properties(in: queue, from: properties)
+            let remaining = items.filter { !$0.isDone(in: storm) }
+            if !items.isEmpty {
+                VStack(spacing: 8) {
+                    NavigationLink {
+                        MyQueueView()
+                    } label: {
+                        card {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Label("Your queue", systemImage: "list.number")
+                                        .font(.headline)
+                                    Spacer()
+                                    Text("\(items.count - remaining.count) of \(items.count) done")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right")
+                                        .foregroundStyle(.secondary)
+                                }
+                                if let next = remaining.first {
+                                    Text("Next: \(next.displayName)")
+                                        .font(.title3.bold())
+                                    if !next.address.isEmpty && next.address != next.displayName {
+                                        Text(next.address)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Text("Everything in your queue is done.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    if let next = remaining.first, next.latitude != nil {
+                        Button {
+                            MapsLauncher.drive(to: next)
+                        } label: {
+                            Label("Directions to next stop", systemImage: "arrow.triangle.turn.up.right.diamond")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Actions
 
     private func startStorm() {
@@ -360,6 +452,7 @@ struct HomeView: View {
     }
 
     private func clockIn(to storm: Storm) {
+        Haptics.tap()
         let shift = Shift(driverName: driverName, driverUID: auth.userID)
         modelContext.insert(shift)
         shift.storm = storm
@@ -368,12 +461,14 @@ struct HomeView: View {
     }
 
     private func clockOut(_ shift: Shift) {
+        Haptics.tap()
         shift.endedAt = Date()
         try? modelContext.save()
         locationService.stop()
     }
 
     private func endStorm(inches: Double?) {
+        Haptics.success()
         if let storm = activeStorm {
             let now = Date()
             storm.endedAt = now
