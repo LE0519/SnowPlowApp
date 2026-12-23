@@ -11,6 +11,7 @@ struct RouteStop: Identifiable {
     let isLearned: Bool
     let isPriority: Bool
     let deadline: Date?
+    let propertyUUID: UUID?
 }
 
 struct PlannedStop: Identifiable {
