@@ -38,6 +38,8 @@ extension MKPolyline {
 
 struct RouteView: View {
     @Environment(LocationService.self) private var locationService
+    @Environment(AuthService.self) private var auth
+    @Environment(\.modelContext) private var modelContext
     @Query private var properties: [Property]
     @Query(sort: \Storm.startedAt, order: .reverse) private var storms: [Storm]
     @AppStorage("routeDefaultMinutes") private var defaultMinutes = 10
@@ -53,6 +55,7 @@ struct RouteView: View {
     @State private var roadLegs: [LegKey: RoadLeg] = [:]
     @State private var failedLegs: Set<LegKey> = []
     @State private var loadingText: String?
+    @State private var sentMessage: String?
     @State private var curveText = ""
     @State private var startChoices: [StartChoice] = [.myLocation, .myLocation, .myLocation, .myLocation]
     @State private var delays: [Int] = [0, 0, 0, 0]
@@ -206,6 +209,7 @@ struct RouteView: View {
                         ShareLink(item: shareText(route)) {
                             Label("Share this route", systemImage: "square.and.arrow.up")
                         }
+                        sendToDriver(route)
                     } header: {
                         routeHeader(route)
                     }
@@ -437,6 +441,48 @@ struct RouteView: View {
         ])
     }
 
+    // MARK: - Sending a route to a driver
+
+    private func memberName(_ member: TeamMember) -> String {
+        member.name.isEmpty ? member.email : member.name
+    }
+
+    @ViewBuilder
+    private func sendToDriver(_ route: PlannedRoute) -> some View {
+        if auth.isOwner && !route.stops.isEmpty {
+            Menu {
+                if auth.members.isEmpty {
+                    Text("No team members loaded yet")
+                }
+                ForEach(auth.members) { member in
+                    Button(member.id == auth.userID ? "\(memberName(member)) (you)" : memberName(member)) {
+                        send(route, to: member)
+                    }
+                }
+            } label: {
+                Label("Send to a driver's queue", systemImage: "paperplane")
+            }
+            if let sentMessage = sentMessage {
+                Text(sentMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func send(_ route: PlannedRoute, to member: TeamMember) {
+        let ids = route.stops.compactMap { $0.stop.propertyUUID?.uuidString }
+        let stormID = storms.first { $0.isActive }?.uuid?.uuidString
+        QueueActions.setQueue(
+            driverUID: member.id,
+            driverName: memberName(member),
+            propertyIDs: ids,
+            stormID: stormID,
+            in: modelContext
+        )
+        sentMessage = "Sent \(ids.count) stops to \(memberName(member)). They see it once their phone syncs."
+    }
+
     // MARK: - Where each truck starts
 
     private var startProperties: [Property] {
@@ -521,7 +567,8 @@ struct RouteView: View {
                 serviceMinutes: estimate.minutes,
                 isLearned: estimate.learned,
                 isPriority: property.isPriorityFlag,
-                deadline: property.deadline(after: reference)
+                deadline: property.deadline(after: reference),
+                propertyUUID: property.uuid
             ))
         }
 
