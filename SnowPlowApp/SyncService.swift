@@ -13,7 +13,7 @@ final class SyncService {
     var statusText = "Cloud sync is off."
     var detailText = ""
 
-    private let collectionNames = ["customers", "properties", "storms", "records", "shifts"]
+    private let collectionNames = ["customers", "properties", "storms", "records", "shifts", "queues"]
     private var context: ModelContext?
     private var listeners: [ListenerRegistration] = []
     private var timer: Timer?
@@ -147,8 +147,10 @@ final class SyncService {
             applyStorms(changes, context: context)
         case "records":
             applyRecords(changes, context: context)
-        default:
+        case "shifts":
             applyShifts(changes, context: context)
+        default:
+            applyQueues(changes, context: context)
         }
 
         resolveLinks(context: context)
@@ -355,6 +357,36 @@ final class SyncService {
         }
     }
 
+    private func applyQueues(_ changes: [Change], context: ModelContext) {
+        if changes.isEmpty { return }
+        var byID: [UUID: DriverQueue] = [:]
+        for queue in (try? context.fetch(FetchDescriptor<DriverQueue>())) ?? [] {
+            if let id = queue.uuid { byID[id] = queue }
+        }
+        for change in changes {
+            if change.removed {
+                if let existing = byID[change.id] { context.delete(existing) }
+                continue
+            }
+            let queue: DriverQueue
+            if let existing = byID[change.id] {
+                queue = existing
+            } else {
+                queue = DriverQueue(driverUID: "", driverName: "", stormID: nil, propertyIDs: [])
+                queue.uuid = change.id
+                context.insert(queue)
+                byID[change.id] = queue
+            }
+            queue.driverUID = change.data["driverUID"] as? String ?? ""
+            queue.driverName = change.data["driverName"] as? String ?? ""
+            queue.stormID = change.data["stormID"] as? String
+            queue.propertyIDs = change.data["propertyIDs"] as? [String] ?? []
+            if let updated = change.data["updatedAt"] as? Timestamp {
+                queue.updatedAt = updated.dateValue()
+            }
+        }
+    }
+
     /// Connects properties to customers, and records to properties and storms, once both sides exist.
     private func resolveLinks(context: ModelContext) {
         if !pendingPropertyLinks.isEmpty {
@@ -519,12 +551,25 @@ final class SyncService {
             send("shifts", id, data)
         }
 
+        for queue in (try? context.fetch(FetchDescriptor<DriverQueue>())) ?? [] {
+            guard canEditCustomers else { break }
+            guard let id = queue.uuid else { continue }
+            var data: [String: Any] = [
+                "driverUID": queue.driverUID,
+                "driverName": queue.driverName,
+                "propertyIDs": queue.propertyIDs,
+                "updatedAt": Timestamp(date: queue.updatedAt)
+            ]
+            if let stormID = queue.stormID { data["stormID"] = stormID }
+            send("queues", id, data)
+        }
+
         // Things deleted on this phone get deleted in the cloud too.
         // Safety: if this phone looks completely empty, do not delete anything.
         let phoneHasAnything = localIDs.values.contains { !$0.isEmpty }
         if phoneHasAnything {
             for name in collectionNames {
-                if !canEditCustomers && (name == "customers" || name == "properties") { continue }
+                if !canEditCustomers && (name == "customers" || name == "properties" || name == "queues") { continue }
                 let local = localIDs[name] ?? []
                 for id in remoteIDs[name] ?? [] where !local.contains(id) {
                     company.collection(name).document(id.uuidString).delete()
@@ -558,6 +603,8 @@ final class SyncService {
                 text = String(Int((timestamp.dateValue().timeIntervalSince1970 * 1000).rounded()))
             } else if let string = value as? String {
                 text = string
+            } else if let list = value as? [String] {
+                text = list.joined(separator: ",")
             } else if let number = value as? NSNumber {
                 if key == "isAutomatic" || key == "isPriority" || key == "inProgress" {
                     text = number.boolValue ? "true" : "false"
