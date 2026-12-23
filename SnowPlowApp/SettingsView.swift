@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var properties: [Property]
     @AppStorage("defaultRadius") private var defaultRadius = 75
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
     @State private var fitMessage: String?
     @AppStorage("driverName") private var driverName = "Driver"
     @AppStorage("dwellMinutes") private var dwellMinutes = 3
@@ -48,6 +49,7 @@ struct SettingsView: View {
                 Section {
                     Stepper("Time at property: \(dwellMinutes) min", value: $dwellMinutes, in: 1...15)
                     Stepper("New circle size: \(defaultRadius) m", value: $defaultRadius, in: 30...300, step: 5)
+                    Toggle("Keep screen on while clocked in", isOn: $keepScreenOn)
                     if auth.canEditCustomers {
                         Button("Shrink overlapping circles") {
                             let count = RadiusFitter.shrinkAllOverlaps(in: properties)
