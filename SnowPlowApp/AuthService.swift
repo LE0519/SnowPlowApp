@@ -17,6 +17,9 @@ enum DataWipe {
         for record in (try? context.fetch(FetchDescriptor<ServiceRecord>())) ?? [] {
             context.delete(record)
         }
+        for queue in (try? context.fetch(FetchDescriptor<DriverQueue>())) ?? [] {
+            context.delete(queue)
+        }
         for shift in (try? context.fetch(FetchDescriptor<Shift>())) ?? [] {
             context.delete(shift)
         }
